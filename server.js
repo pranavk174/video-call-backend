@@ -11,7 +11,7 @@ const express = require("express");
 const http = require("http");
 const cors = require("cors");
 const { Server } = require("socket.io");
-const cron = require("node-cron")
+
 // .env file se settings padho (PORT, CLIENT_URL). File na ho toh koi baat nahi.
 try {
   process.loadEnvFile();
@@ -32,14 +32,8 @@ const app = express();
 app.use(cors({ origin: CLIENT_URLS }));
 
 // Simple route, yeh check karne ke liye ki server chal raha hai
-app.get("/health", (req, res) => {
-  res.status(200).json({
-    success: true,
-    status: "healthy",
-    message: "MediaDrive server is running",
-    timestamp: new Date().toISOString(),
-    uptime: process.uptime(),
-  });
+app.get("/", (req, res) => {
+  res.send("Video call signaling server chal raha hai ✅");
 });
 
 const server = http.createServer(app);
@@ -50,6 +44,11 @@ const io = new Server(server, {
 
 // Ek room me maximum kitne log (1-to-1 call ke liye 2)
 const MAX_USERS_IN_ROOM = 2;
+
+// Har room ka creator (host) kaun hai, yeh yaad rakhte hain.
+// key = roomId, value = creator ka userId
+// Isse reconnect pe bhi pata rehta hai ki creator kaun tha.
+const roomCreators = new Map();
 
 io.on("connection", (socket) => {
   console.log("🔌 User connect hua:", socket.id);
@@ -81,13 +80,27 @@ io.on("connection", (socket) => {
       return;
     }
 
+    // CREATOR (HOST) kaun hai?
+    // Agar is room ka koi creator abhi tak set nahi hua, toh ye user creator ban jaata hai.
+    // (Pehla user jo room banata/join karta hai.) Reconnect pe wahi userId creator rehta hai.
+    if (!roomCreators.has(roomId)) {
+      roomCreators.set(roomId, userId);
+    }
+    const isCreator = roomCreators.get(roomId) === userId;
+
     // Socket par user ki info save kar lo
     socket.data.roomId = roomId;
     socket.data.userId = userId;
     socket.data.name = name;
+    socket.data.isCreator = isCreator;
 
     socket.join(roomId);
-    console.log(`🚪 ${name} (${socket.id}) ne room "${roomId}" join kiya`);
+    console.log(
+      `🚪 ${name} (${socket.id}) ne room "${roomId}" join kiya ${isCreator ? "[CREATOR 👑]" : "[JOINER]"}`,
+    );
+
+    // Join karne wale ko uska role bata do (creator hai ya nahi)
+    socket.emit("joined", { roomId, isCreator });
 
     // Room me jo pehle se baitha hai use batao ki naya user aaya hai.
     // Pehle wala user hi call (offer) start karega.
@@ -132,6 +145,11 @@ io.on("connection", (socket) => {
     console.log("❌ User disconnect hua:", socket.id);
     if (roomId) {
       socket.to(roomId).emit("user-left", { socketId: socket.id });
+
+      // NOTE: creator record ko delete NAHI karte.
+      // Creator hamesha wahi rehta hai, chahe wo chala jaaye aur dobara aaye,
+      // refresh kare ya reconnect ho. Room khaali hone par bhi record bacha rehta hai,
+      // taaki joiner galti se creator na ban jaaye.
     }
   });
 });
@@ -139,19 +157,4 @@ io.on("connection", (socket) => {
 server.listen(PORT, () => {
   console.log(`🚀 Signaling server chal raha hai: http://localhost:${PORT}`);
   console.log("✅ Allowed frontend URLs:", CLIENT_URLS.join(", "));
-});
-
-cron.schedule("*/5 * * * *", async () => {
-  try {
-    const response = await fetch(`${process.env.HEALT_URL}`);
-
-    if (response.ok) {
-      const data = await response.json();
-      console.log("Health Check Successful:", data);
-    } else {
-      console.error("Health Check Failed:", response.status);
-    }
-  } catch (error) {
-    console.error("Health Check Error:", error);
-  }
 });

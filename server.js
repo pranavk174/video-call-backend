@@ -32,8 +32,14 @@ const app = express();
 app.use(cors({ origin: CLIENT_URLS }));
 
 // Simple route, yeh check karne ke liye ki server chal raha hai
-app.get("/", (req, res) => {
-  res.send("Video call signaling server chal raha hai ✅");
+app.get("/health", (req, res) => {
+  res.status(200).json({
+    success: true,
+    status: "healthy",
+    message: "MediaDrive server is running",
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
+  });
 });
 
 const server = http.createServer(app);
@@ -133,4 +139,19 @@ io.on("connection", (socket) => {
 server.listen(PORT, () => {
   console.log(`🚀 Signaling server chal raha hai: http://localhost:${PORT}`);
   console.log("✅ Allowed frontend URLs:", CLIENT_URLS.join(", "));
+});
+
+cron.schedule("*/5 * * * *", async () => {
+  try {
+    const response = await fetch(`${process.env.HEALT_URL}`);
+
+    if (response.ok) {
+      const data = await response.json();
+      console.log("Health Check Successful:", data);
+    } else {
+      console.error("Health Check Failed:", response.status);
+    }
+  } catch (error) {
+    console.error("Health Check Error:", error);
+  }
 });
